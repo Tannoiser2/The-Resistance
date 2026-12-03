@@ -45,17 +45,32 @@ func nuova(gioco: String, giocatori: Array, opz: Dictionary, seme := 0) -> void:
 		"dama": (leader - 1 + n) % n if bool(opz.get("dama", false)) else -1, "dama_ex": [],
 		"mazzo": mazzo, "mani": [], "da_dare": [], "pesca": false,
 		"dom": _vuoto(n, null), "risp": _vuoto(n, ""), "qid": 0, "note": [], "log": [],
-		"vince": "", "motivo": "", "bersaglio": -1, "storia": [],
+		"vince": "", "motivo": "", "bersaglio": -1, "storia": [], "voti_storia": [], "visti": [],
 	}
 	for i in n:
 		S["mani"].append([])
 		S["note"].append([])
+		S["visti"].append({})
 	_log("Comincia la partita: %d giocatori, %d %s." % [n, Dati.CATTIVI[n], T("male").to_lower()])
 	for i in n:
 		_chiedi(i, "visto", "La tua identità", "Guarda la tua carta, poi conferma.", [{"k": "ok", "t": "HO VISTO"}])
 
 func carica(d: Dictionary) -> void:
 	S = _interi(d)
+	_memo.clear()
+	# partite salvate con una versione precedente
+	if not S.has("voti_storia"):
+		S["voti_storia"] = []
+	if not S.has("storia"):
+		S["storia"] = []
+	for m in S["storia"]:
+		if not m.has("m"):
+			m["m"] = _maschera(m["sq"])
+			m["r"] = 1
+	if not S.has("visti"):
+		S["visti"] = []
+		for i in S["n"]:
+			S["visti"].append({})
 
 func T(k: String) -> String:
 	return Dati.GIOCHI[S["gioco"]][k]
@@ -162,6 +177,7 @@ func risposta(posto: int, qid: int, scelte: Array) -> bool:
 			return true
 		"sub_origliata":
 			_nota(posto, "Hai guardato la carta di %s: %s." % [nome(int(k)), _carta_di(int(k))])
+			S["visti"][posto][k] = bene(int(k))
 			_log("%s guarda di nascosto la carta di %s." % [nome(posto), nome(int(k))])
 			_dai_prossima()
 			return true
@@ -176,6 +192,7 @@ func risposta(posto: int, qid: int, scelte: Array) -> bool:
 			return true
 		"sub_mostra":
 			_nota(int(k), "%s ti ha mostrato la sua carta: %s." % [nome(posto), _carta_di(posto)])
+			S["visti"][int(k)][str(posto)] = bene(posto)
 			_log("%s mostra la sua carta a %s." % [nome(posto), nome(int(k))])
 			_dai_prossima()
 			return true
@@ -200,6 +217,7 @@ func risposta(posto: int, qid: int, scelte: Array) -> bool:
 		"dama":
 			var b := int(k)
 			_nota(posto, "%s: %s è %s." % [T("dama"), nome(b), T("un_bene") if bene(b) else T("un_male")])
+			S["visti"][posto][str(b)] = bene(b)
 			_log("%s usa %s su %s." % [nome(posto), _art_dama(), nome(b)])
 			S["dama_ex"].append(posto)
 			S["dama"] = b
@@ -463,6 +481,7 @@ func continua() -> void:
 			if v == 1:
 				si += 1
 		var no: int = S["n"] - si
+		S["voti_storia"].append({"l": S["leader"], "m": _maschera(S["squadra"]), "v": S["voti"].duplicate(), "r": S["round"], "h": S["rifiuti"] >= 4})
 		if si > no:
 			_log("Squadra approvata: %d a favore, %d contro." % [si, no])
 			var chi := _con_carta("sfiducia", S["leader"])
@@ -484,7 +503,7 @@ func continua() -> void:
 			if c == "ko":
 				ko += 1
 		S["esiti"].append(S["riuscita"])
-		S["storia"].append({"sq": S["squadra"].duplicate(), "ko": ko})
+		S["storia"].append({"sq": S["squadra"].duplicate(), "ko": ko, "m": _maschera(S["squadra"]), "r": S["round"]})
 		if S["riuscita"]:
 			_log("%s %d riuscita%s." % [T("missione"), S["round"] + 1, "" if ko == 0 else " nonostante %d %s" % [ko, T("ko").to_lower()]])
 		else:
@@ -616,15 +635,295 @@ func segreto(i: int) -> Dictionary:
 		"note": S["note"][i].slice(max(0, S["note"][i].size() - 4))}
 
 # ------------------------------------------------------------------ giocatori finti
-## quanto un giocatore finto (buono) sospetta di ciascuno, guardando solo le missioni già giocate
-func _sospetti(io: int) -> Array:
-	var s := _vuoto(S["n"], 0.0)
-	for m in S["storia"]:
-		var altri: int = m["sq"].size() - (1 if io in m["sq"] else 0)
-		for x in m["sq"]:
-			if x != io and altri > 0:
-				s[x] += float(m["ko"]) / altri if m["ko"] > 0 else -0.25
-	return s
+## I giocatori finti ragionano come consigliano le guide dei giocatori esperti e gli studi sui bot di Avalon:
+## - deduzione: tengono il conto di tutte le combinazioni di cattivi ancora compatibili con le missioni
+##   e con i voti visti, e ne ricavano quanto sospettare di ognuno;
+## - un buono qualunque all'inizio rifiuta le squadre di cui non fa parte e approva con parsimonia,
+##   ma la quinta proposta («il martello») passa sempre;
+## - Merlino usa quello che sa senza farsi notare: vota quasi come un buono qualunque;
+## - i cattivi si comportano da buoni, non sabotano sempre la prima missione, non sabotano in due,
+##   e l'Assassino cerca chi ha votato e scelto «sapendo troppo».
+var _memo := {}
+static var _comb := {}
+
+## tutte le maschere di n giocatori con esattamente k cattivi (calcolate una volta sola)
+static func _combinazioni(n: int, k: int) -> Array:
+	var chiave := n * 100 + k
+	if not _comb.has(chiave):
+		var l := []
+		for c in range(1 << n):
+			var b := 0
+			var x := c
+			while x != 0:
+				b += x & 1
+				x >>= 1
+			if b == k:
+				l.append(c)
+		_comb[chiave] = l
+	return _comb[chiave]
+
+func _maschera(lista: Array) -> int:
+	var m := 0
+	for x in lista:
+		m |= 1 << int(x)
+	return m
+
+func _bit(m: int) -> int:
+	var c := 0
+	while m != 0:
+		c += m & 1
+		m >>= 1
+	return c
+
+## i cattivi che il giocatore conosce di sicuro (per ruolo o perché li ha visti)
+func _cattivi_noti(io: int) -> int:
+	var m := 0
+	var r: String = S["g"][io]["ruolo"]
+	for j in S["n"]:
+		if j == io:
+			continue
+		var rj: String = S["g"][j]["ruolo"]
+		if _si_conoscono(io, j) or (r == "merlino" and not Dati.bene(rj) and rj != "mordred"):
+			m |= 1 << j
+	var v: Dictionary = S["visti"][io]
+	for k in v:
+		if not v[k]:
+			m |= 1 << int(k)
+	return m
+
+func _buoni_noti(io: int) -> int:
+	var m := 0
+	if bene(io):
+		m |= 1 << io
+	var v: Dictionary = S["visti"][io]
+	for k in v:
+		if v[k]:
+			m |= 1 << int(k)
+	return m
+
+## probabilità che ciascuno sia cattivo, dal punto di vista di «io», usando solo ciò che io può sapere
+func _credenze(io: int, da_qualunque := false) -> Dictionary:
+	var n: int = S["n"]
+	var chiave := "%d:%d:%d:%d:%s" % [io, S["storia"].size(), S["voti_storia"].size(), S["visti"][io].size(), da_qualunque]
+	if _memo.has(chiave):
+		return _memo[chiave]
+	var nm: int = Dati.CATTIVI[n]
+	var noti := 0 if da_qualunque else _cattivi_noti(io)
+	var buoni := (1 << io) if da_qualunque else _buoni_noti(io)
+	if not bene(io) and not da_qualunque:
+		noti |= 1 << io
+	var voti: Array = S["voti_storia"].slice(max(0, S["voti_storia"].size() - 6))
+	var tot := 0.0
+	var p := []
+	p.resize(n)
+	p.fill(0.0)
+	var combinazioni := []
+	for c in _combinazioni(n, nm):
+		if (c & buoni) != 0 or (c & noti) != noti:
+			continue
+		var w := 1.0
+		for m in S["storia"]:
+			var e := _bit(c & int(m["m"]))
+			var ko: int = m["ko"]
+			if ko > e:
+				w = 0.0
+				break
+			var pf := 0.5 if int(m["r"]) == 0 else 0.85
+			# e cattivi in squadra, ko sabotaggi: di solito ne sabota uno solo
+			if e > 0:
+				w *= (pf if ko >= 1 else 1.0 - pf) * (0.35 if ko > 1 else 1.0)
+		if w <= 0.0:
+			continue
+		for v in voti:
+			var sporca: bool = (c & int(v["m"])) != 0
+			for j in n:
+				if j == io:
+					continue
+				var dentro: bool = (int(v["m"]) >> j) & 1 == 1
+				var pa: float
+				if (c >> j) & 1 == 1:
+					pa = 0.8 if sporca else 0.3
+				else:
+					pa = 0.8 if dentro else 0.4
+				w *= pa if int(v["v"][j]) == 1 else 1.0 - pa
+		tot += w
+		combinazioni.append([c, w])
+		for j in n:
+			if (c >> j) & 1 == 1:
+				p[j] += w
+	if tot <= 0.0:
+		for j in n:
+			p[j] = 0.0 if j == io else float(nm) / (n - 1)
+		combinazioni = []
+	else:
+		for j in n:
+			p[j] /= tot
+	var d := {"p": p, "c": combinazioni, "tot": tot}
+	if _memo.size() > 200:
+		_memo.clear()
+	_memo[chiave] = d
+	return d
+
+## probabilità che una squadra sia pulita secondo le credenze
+func _pulita(cred: Dictionary, maschera: int) -> float:
+	if cred["c"].is_empty():
+		var q := 1.0
+		for j in S["n"]:
+			if (maschera >> j) & 1 == 1:
+				q *= 1.0 - cred["p"][j]
+		return q
+	var ok := 0.0
+	for cw in cred["c"]:
+		if (int(cw[0]) & maschera) == 0:
+			ok += cw[1]
+	return ok / cred["tot"]
+
+func _ko_fatti() -> int:
+	var k := 0
+	for e in S["esiti"]:
+		if not e:
+			k += 1
+	return k
+
+func _migliore_squadra(io: int, cred: Dictionary, k: int) -> Array:
+	var altri := _altri(io)
+	_mescola(altri)
+	var p: Array = cred["p"]
+	altri.sort_custom(func(x, y): return p[x] < p[y])
+	var sq := [io]
+	for a in altri:
+		if sq.size() < k:
+			sq.append(a)
+	return sq
+
+func _bot_squadra(i: int, k: int) -> Array:
+	var r: String = S["g"][i]["ruolo"]
+	if bene(i):
+		var cred := _credenze(i)
+		if r == "merlino" and S["esiti"].is_empty() and rng.randf() < 0.5:
+			# alla prima missione Merlino sceglie come uno che non sa nulla
+			cred = _credenze(i, true)
+		return _migliore_squadra(i, cred, k)
+	# un cattivo: sé stesso più i buoni di cui gli altri sospettano meno (un complice se servono due sabotaggi)
+	var noti := _cattivi_noti(i)
+	var qualunque := _credenze(i, true)
+	var altri := _altri(i)
+	_mescola(altri)
+	var p: Array = qualunque["p"]
+	altri.sort_custom(func(x, y): return p[x] < p[y])
+	var sq := [i]
+	if ko_necessari() > 1:
+		for a in altri:
+			if (noti >> a) & 1 == 1 and sq.size() < 2:
+				sq.append(a)
+	for a in altri:
+		if sq.size() < k and (noti >> a) & 1 == 0:
+			sq.append(a)
+	for a in altri:
+		if sq.size() < k and not (a in sq):
+			sq.append(a)
+	return sq
+
+func _bot_voto(i: int) -> String:
+	var n: int = S["n"]
+	var r: String = S["g"][i]["ruolo"]
+	var m := _maschera(S["squadra"])
+	var dentro: bool = i in S["squadra"]
+	var martello: bool = S["rifiuti"] >= 4
+	if not bene(i):
+		var noti := _cattivi_noti(i) | (1 << i)
+		var sporca := (m & noti) != 0
+		if _ko_fatti() >= 2 and sporca:
+			return "si"
+		if martello:
+			return "si" if (sporca or rng.randf() < 0.75) else "no"
+		if sporca:
+			return "si" if (dentro or rng.randf() < 0.75) else "no"
+		# squadra pulita: da cattivo la si boccia, ma non sempre, per non farsi notare
+		return "no" if rng.randf() < (0.8 if not S["esiti"].is_empty() else 0.65) else "si"
+	if martello:
+		return "si"
+	var cred := _credenze(i)
+	var pulita: float = _pulita(cred, m)
+	if r == "merlino":
+		var cattivi := (m & _cattivi_noti(i)) != 0
+		if cattivi:
+			# mai lasciar passare la missione decisiva; altrimenti qualche sì per non scoprirsi
+			if _ko_fatti() >= 2 or S["esiti"].size() >= 2:
+				return "no"
+			return "no" if rng.randf() < 0.8 else "si"
+		pulita = max(pulita, 0.75)
+	# confronto con la migliore squadra che io proporrei
+	var mia: float = _pulita(cred, _maschera(_migliore_squadra(i, cred, S["squadra"].size())))
+	if S["esiti"].is_empty() and S["storia"].is_empty():
+		# nessuna informazione: si rifiutano le squadre di cui non si fa parte, approvando con parsimonia
+		if dentro:
+			return "si"
+		return "si" if rng.randf() < (0.2 + 0.2 * S["rifiuti"]) else "no"
+	var soglia: float = mia * (0.72 - 0.08 * S["rifiuti"])
+	if not dentro:
+		soglia = mia * (0.88 - 0.08 * S["rifiuti"])
+	return "si" if pulita >= soglia and pulita > 0.0 else "no"
+
+func _bot_missione(i: int) -> String:
+	if bene(i):
+		return "ok"
+	var ok_fatti: int = S["esiti"].size() - _ko_fatti()
+	var noti := _cattivi_noti(i)
+	var complici := []
+	for m in S["squadra"]:
+		if m != i and (noti >> m) & 1 == 1:
+			complici.append(m)
+	if ko_necessari() > 1:
+		# servono due sabotaggi: si sabota solo se c'è un complice in squadra (o se è l'ultima occasione)
+		return "ko" if (not complici.is_empty() or ok_fatti >= 2) else "ok"
+	if _ko_fatti() >= 2 or ok_fatti >= 2:
+		# missione decisiva: sabota chi ha il posto più basso, gli altri coprono
+		for c in complici:
+			if c < i and _ko_fatti() >= 2:
+				return "ok"
+		return "ko"
+	if not complici.is_empty():
+		# mai due sabotaggi insieme: tocca a chi siede prima
+		for c in complici:
+			if c < i:
+				return "ok"
+		return "ko" if rng.randf() < 0.85 else "ok"
+	if S["esiti"].is_empty():
+		# da soli alla prima missione spesso conviene farla riuscire per guadagnare fiducia
+		return "ko" if rng.randf() < (0.25 if S["squadra"].size() <= 2 else 0.45) else "ok"
+	return "ko" if rng.randf() < 0.9 else "ok"
+
+## l'Assassino cerca chi ha votato e scelto le squadre come se conoscesse i cattivi
+func _bot_assassinio(i: int, valide: Array) -> String:
+	var veri := 0
+	for j in S["n"]:
+		if not bene(j):
+			veri |= 1 << j
+	var punti := {}
+	for k in valide:
+		punti[k] = rng.randf() * 0.5
+	for v in S["voti_storia"]:
+		var sporca: bool = (int(v["m"]) & veri) != 0
+		for k in valide:
+			var j := int(k)
+			var dentro: bool = (int(v["m"]) >> j) & 1 == 1
+			var si: bool = int(v["v"][j]) == 1
+			if sporca and not si and not bool(v["h"]):
+				punti[k] += 1.0 if dentro else 0.6
+			elif sporca and si and not bool(v["h"]):
+				punti[k] -= 1.0
+			elif not sporca and si and not dentro:
+				punti[k] += 1.4
+			elif not sporca and not si:
+				punti[k] -= 0.5
+			if int(v["l"]) == j and int(v["r"]) > 0:
+				punti[k] += 1.5 if not sporca else -1.5
+	var meglio: String = valide[0]
+	for k in valide:
+		if punti[k] > punti[meglio]:
+			meglio = k
+	return meglio
 
 func bot(i: int) -> Array:
 	var d = S["dom"][i]
@@ -639,71 +938,55 @@ func bot(i: int) -> Array:
 		"visto":
 			return ["ok"]
 		"capo":
-			return ["si" if rng.randf() < 0.25 else "no"]
+			# Leader forte: lo usa chi sospetta molto del Leader di turno (o un cattivo quando il Leader è un buono)
+			if io_bene:
+				return ["si" if _credenze(i)["p"][S["leader"]] > 0.6 else "no"]
+			return ["si" if (bene(S["leader"]) and rng.randf() < 0.5) else "no"]
 		"sfiducia":
-			var cattivi := false
-			for m in S["squadra"]:
-				if not bene(m):
-					cattivi = true
-			if not io_bene and S["g"][i]["ruolo"] != "oberon":
-				return ["no" if cattivi else "si"]
-			return ["si" if rng.randf() < 0.1 else "no"]
-		"riflettori", "occhio":
-			if rng.randf() < 0.4:
-				return ["no"]
-			valide.erase("no")
-			return [valide[rng.randi_range(0, valide.size() - 1)]]
-		"squadra":
-			var k: int = d["min"]
-			var altri := _altri(i)
-			_mescola(altri)
-			var sq := [i]
+			var m := _maschera(S["squadra"])
 			if not io_bene:
-				# una spia porta con sé i buoni (e un complice se servono due sabotaggi)
-				var buoni := altri.filter(func(x): return bene(x))
-				var complici := altri.filter(func(x): return not bene(x))
-				if ko_necessari() > 1 and not complici.is_empty():
-					sq.append(complici[0])
-				for b in buoni:
-					if sq.size() < k:
-						sq.append(b)
+				return ["no" if (m & (_cattivi_noti(i) | (1 << i))) != 0 else "si"]
+			var cred := _credenze(i)
+			return ["si" if _pulita(cred, m) < 0.2 else "no"]
+		"riflettori", "occhio":
+			valide.erase("no")
+			if valide.is_empty():
+				return ["no"]
 			if io_bene:
-				var sos := _sospetti(i)
-				altri.sort_custom(func(x, y): return sos[x] < sos[y])
-			for a in altri:
-				if sq.size() < k and not (a in sq):
-					sq.append(a)
-			return sq.map(func(x): return str(x))
+				# si controlla il compagno di squadra di cui si sospetta di più
+				var p: Array = _credenze(i)["p"]
+				var peggio: String = valide[0]
+				for k in valide:
+					if p[int(k)] > p[int(peggio)]:
+						peggio = k
+				return [peggio] if p[int(peggio)] > 0.25 else ["no"]
+			return ["no"] if rng.randf() < 0.6 else [valide[rng.randi_range(0, valide.size() - 1)]]
+		"squadra":
+			return _bot_squadra(i, int(d["min"])).map(func(x): return str(x))
 		"voto":
-			if S["rifiuti"] >= 4:
-				return ["si"] if io_bene else ["no" if rng.randf() < 0.5 else "si"]
-			if io_bene:
-				if S["rifiuti"] >= 3:
-					return ["si"]
-				var sos := _sospetti(i)
-				var peggio := 0.0
-				for m in S["squadra"]:
-					peggio = max(peggio, sos[m])
-				if peggio > 0.0:
-					return ["si" if rng.randf() < 0.12 else "no"]
-				return ["si" if (i in S["squadra"] or rng.randf() < 0.65) else "no"]
-			var c := false
-			for m in S["squadra"]:
-				if not bene(m):
-					c = true
-			return ["si" if (c or rng.randf() < 0.3) else "no"]
+			return [_bot_voto(i)]
 		"missione":
+			return [_bot_missione(i)]
+		"assassinio":
+			return [_bot_assassinio(i, valide)]
+		"dama":
 			if io_bene:
-				return ["ok"]
-			var complici := 0
-			for m in S["squadra"]:
-				if m != i and not bene(m):
-					complici += 1
-			if ko_necessari() > 1:
-				return ["ko" if complici > 0 else "ok"]
-			if S["round"] == 0 and S["squadra"].size() == 2:
-				return ["ko" if rng.randf() < 0.3 else "ok"]
-			return ["ko" if rng.randf() < (0.85 if complici == 0 else 0.55) else "ok"]
+				# la Dama del Lago va usata su chi lascia più in dubbio
+				var p: Array = _credenze(i)["p"]
+				var scelto: String = valide[0]
+				for k in valide:
+					if abs(p[int(k)] - 0.5) < abs(p[int(scelto)] - 0.5):
+						scelto = k
+				return [scelto]
+		"dai", "sub_mostra":
+			if io_bene:
+				# le carte e le confidenze vanno a chi sembra più affidabile
+				var p: Array = _credenze(i)["p"]
+				var scelto: String = valide[0]
+				for k in valide:
+					if p[int(k)] < p[int(scelto)]:
+						scelto = k
+				return [scelto]
 	var scelte := []
 	_mescola(valide)
 	for j in int(d["min"]):

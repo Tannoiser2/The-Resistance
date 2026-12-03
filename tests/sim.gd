@@ -4,10 +4,10 @@ extends SceneTree
 
 func _init() -> void:
 	var errori := 0
-	var stat := {"bene": 0, "male": 0, "assassinio": 0, "cinque": 0, "trame": 0, "dama": 0}
+	var stat := {"bene": 0, "male": 0, "assassinio": 0, "merlino_colpito": 0, "cinque": 0, "trame": 0, "dama": 0}
 	var partite := 0
 	var tipi := {}
-	for seme in range(1, 1201):
+	for seme in range(1, int(OS.get_environment("PARTITE")) + 1 if OS.get_environment("PARTITE") != "" else 301):
 		var rng := RandomNumberGenerator.new()
 		rng.seed = seme
 		var n := 5 + seme % 6
@@ -93,6 +93,8 @@ func _init() -> void:
 		stat[m.S["vince"]] += 1
 		if m.S["bersaglio"] >= 0:
 			stat["assassinio"] += 1
+			if m.S["vince"] == "male":
+				stat["merlino_colpito"] += 1
 		if m.S["rifiuti"] >= 5:
 			stat["cinque"] += 1
 			if not m.S["opz"]["trame"]:

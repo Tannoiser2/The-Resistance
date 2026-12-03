@@ -11,7 +11,8 @@ Si gioca qui: https://tannoiser2.github.io/The-Resistance/
   voto, carte missione, poteri. Le carte sono i comandi.
 - **Online** con Firebase (radice `resistance`, regola comune della ludoteca): chi è lontano segue plancia e diario dal
   telefono. La partita si salva da sola e il tavolo può riprenderla.
-- **Giocatori finti** per riempire i posti o provare da soli.
+- **Giocatori finti** per riempire i posti o provare da soli: deducono i sospetti dalle missioni e dai voti e
+  seguono i consigli delle guide dei giocatori esperti (vedi i commenti in `scripts/motore.gd`).
 
 ## Cosa c'è
 
@@ -29,7 +30,7 @@ Nota: con la regola comune di Firebase identità e voti viaggiano velati, non ci
 
 - `scripts/motore.gd` regole, `scripts/main.gd` tavolo, `scripts/vista.gd` e `scripts/plancia.gd` schermate,
   `web/` telefoni e ponte con Firebase.
-- `godot --headless --path . --script tests/sim.gd` gioca 1200 partite automatiche.
+- `godot --headless --path . --script tests/sim.gd` gioca 300 partite automatiche (`PARTITE=1200` per farne di più).
 - `tools/costruisci_web.sh` costruisce `build/web`; `node tests/browser.mjs build/web /tmp/prova a 5 0` prova tavolo e
   telefoni nel browser; `python3 tools/controlla_glifi.py` controlla i caratteri nei font.
 - Si pubblica a mano (Actions, Pubblica) o con un commit che contiene `[pubblica]`.
