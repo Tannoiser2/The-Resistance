@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#04090d">
+<title>The Resistance e Avalon - il tavolo</title>
+<link rel="icon" href="img/r_segn_ok.webp">
+<style>
+@font-face { font-family: 'Orbitron'; src: url('font/Orbitron-Bold.ttf'); }
+@font-face { font-family: 'Cinzel'; src: url('font/Cinzel-Bold.ttf'); }
+@font-face { font-family: 'Rajdhani'; src: url('font/Rajdhani-SemiBold.ttf'); }
+html, body, #canvas { margin: 0; padding: 0; border: 0; }
+body { color: #e6f3f5; background: #04090d; overflow: hidden; touch-action: none; font-family: 'Rajdhani', sans-serif; }
+#canvas { display: block; width: 100vw; height: 100vh; }
+#canvas:focus { outline: none; }
+#avvio { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px;
+  background: linear-gradient(rgba(2, 8, 12, .6), rgba(2, 8, 12, .88)), url('img/r_sfondo.webp') center / cover; z-index: 10; text-align: center; padding: 20px; }
+#avvio .copertine { display: flex; gap: 24px; justify-content: center; align-items: center; }
+#avvio .copertine img { height: min(38vh, 34vw); border: 3px solid #4fd6d0; border-radius: 6px; box-shadow: 0 10px 30px rgba(0, 0, 0, .6); }
+#avvio .copertine img + img { border-color: #e2b24a; border-radius: 14px; }
+#avvio h1 { font-family: 'Orbitron', sans-serif; font-size: min(52px, 5vw); margin: 0; letter-spacing: 2px; }
+#avvio h1 span { font-family: 'Cinzel', serif; color: #e2b24a; }
+#avvio h1 b { color: #4fd6d0; font-weight: normal; }
+#avvio p { font-size: 24px; margin: 0; max-width: 900px; }
+#avvio button { font-family: 'Orbitron', sans-serif; font-size: 38px; color: #e6f3f5; background: #0f4a4a; border: 3px solid #4fd6d0;
+  border-radius: 6px; padding: 14px 44px; cursor: pointer; letter-spacing: 1px; }
+#avvio button:active { transform: scale(.97); }
+#avvio .piccolo { font-size: 20px; color: #8fb0b8; }
+#avvio a { color: #4fd6d0; }
+#stato { font-size: 22px; min-height: 30px; }
+#stato progress { width: 360px; height: 18px; }
+</style>
+$GODOT_HEAD_INCLUDE
+</head>
+<body>
+<canvas id="canvas">Il tuo browser non supporta i canvas.</canvas>
+<div id="avvio">
+  <div class="copertine"><img src="img/r_copertina.webp" alt="The Resistance"><img src="img/a_copertina.webp" alt="Avalon"></div>
+  <h1><b>THE RESISTANCE</b> e <span>AVALON</span></h1>
+  <p>Questo è il <b>tavolo</b>: aprilo sulla TV (o sull'iPad collegato alla TV). Ogni giocatore userà il proprio telefono.</p>
+  <button id="apri">APRI IL TAVOLO</button>
+  <p class="piccolo">Sei un giocatore? <a href="telefono.html">Entra dal telefono</a> con il codice che compare sulla TV.</p>
+  <div id="stato"></div>
+</div>
+<script src="js/vendor/qrcode.js"></script>
+<div id="versione" style="position:fixed;right:8px;bottom:4px;color:#48626a;font-size:12px;z-index:11">versione __VERSIONE__</div>
+<script src="$GODOT_URL?v=__VERSIONE__"></script>
+<script type="module">
+import './js/ponte.js?v=__VERSIONE__';
+import { sbloccaAudio } from './js/suoni.js?v=__VERSIONE__';
+
+const GODOT_CONFIG = $GODOT_CONFIG;
+// ogni pubblicazione ha il suo numero: il browser non riusa la versione vecchia del gioco
+const VERSIONE = '__VERSIONE__';
+GODOT_CONFIG.mainPack = (GODOT_CONFIG.mainPack || 'index.pck') + '?v=' + VERSIONE;
+const engine = new Engine(GODOT_CONFIG);
+const stato = document.getElementById('stato');
+const q = new URLSearchParams(location.search);
+
+async function schermoAcceso() {
+  try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (e) { /* ok */ }
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState === 'visible') { try { await navigator.wakeLock.request('screen'); } catch (e) { /* ok */ } }
+  });
+}
+
+let partito = false;
+async function parti() {
+  if (partito) return;
+  partito = true;
+  sbloccaAudio(); schermoAcceso();
+  if (!q.has('noschermo')) {
+    const d = document.documentElement;
+    try { await (d.requestFullscreen || d.webkitRequestFullscreen)?.call(d); } catch (e) { /* ok */ }
+  }
+  const missing = Engine.getMissingFeatures({ threads: false });
+  if (missing.length) {
+    stato.textContent = 'Questo browser non riesce ad aprire il gioco: ' + missing.join(', ');
+    return;
+  }
+  stato.innerHTML = 'Preparo il tavolo... <progress id="pr"></progress>';
+  const pr = document.getElementById('pr');
+  try {
+    await engine.startGame({
+      onProgress(cur, tot) { if (cur > 0 && tot > 0) { pr.value = cur; pr.max = tot; } },
+    });
+    document.getElementById('avvio').remove();
+  } catch (e) {
+    console.error(e);
+    stato.textContent = 'Errore: ' + (e?.message || e);
+  }
+}
+document.getElementById('apri').addEventListener('click', parti);
+if (q.has('auto') || q.has('subito')) parti();
+</script>
+</body>
+</html>
