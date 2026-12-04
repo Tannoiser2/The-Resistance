@@ -581,14 +581,14 @@ func sa(i: int) -> Array:
 			continue
 		var rj: String = S["g"][j]["ruolo"]
 		if _si_conoscono(i, j):
-			l.append({"n": nome(j), "c": "è dalla tua parte"})
+			l.append({"n": nome(j), "c": "è dalla tua parte", "p": j, "t": "a"})
 		elif r == "merlino" and not Dati.bene(rj) and rj != "mordred":
-			l.append({"n": nome(j), "c": "è %s" % T("un_male")})
+			l.append({"n": nome(j), "c": "è %s" % T("un_male"), "p": j, "t": "m"})
 		elif r == "parsifal" and rj in ["merlino", "morgana"]:
 			var c := "è %s" % Dati.nome_ruolo(gioco, "merlino")
 			if "morgana" in S["opz"]["ruoli"]:
 				c = "è %s oppure %s" % [Dati.nome_ruolo(gioco, "merlino"), Dati.nome_ruolo(gioco, "morgana")]
-			l.append({"n": nome(j), "c": c})
+			l.append({"n": nome(j), "c": c, "p": j, "t": "v"})
 	return l
 
 # ------------------------------------------------------------------ viste
@@ -631,7 +631,7 @@ func pubblico() -> Dictionary:
 func segreto(i: int) -> Dictionary:
 	var r: String = S["g"][i]["ruolo"]
 	var info: Dictionary = Dati.GIOCHI[S["gioco"]]["ruoli"][r]
-	return {"r": info["nome"], "i": S["g"][i]["img"], "b": bene(i), "x": info["testo"], "sa": sa(i), "d": S["dom"][i],
+	return {"r": info["nome"], "k": r, "i": S["g"][i]["img"], "b": bene(i), "x": info["testo"], "sa": sa(i), "d": S["dom"][i],
 		"note": S["note"][i].slice(max(0, S["note"][i].size() - 4))}
 
 # ------------------------------------------------------------------ giocatori finti

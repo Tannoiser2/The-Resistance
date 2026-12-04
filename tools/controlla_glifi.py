@@ -20,7 +20,7 @@ for f in [R + '/web/js/telefono.js', R + '/web/shell.html', R + '/web/telefono.h
     testi += re.findall(r"'((?:[^'\\]|\\.)*)'", src)
     testi += re.findall(r'`([^`]*)`', src, re.S)
     testi += re.findall(r'>([^<>{}]+)<', src)
-caratteri = set(''.join(testi)) - set('\n\t\r')
+caratteri = set(''.join(testi)) - set('\n\t\r^\\')  # ^ e \ vengono solo dalle espressioni regolari del codice
 errori = 0
 for font in sorted(glob.glob(R + '/assets/font/*.ttf')):
     cmap = TTFont(font).getBestCmap()
